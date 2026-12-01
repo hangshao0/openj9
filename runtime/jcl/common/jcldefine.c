@@ -28,6 +28,75 @@
 #include "j9vmnls.h"
 #include "ut_j9jcl.h"
 
+#if defined(J9VM_OPT_DYNAMIC_LOAD_SUPPORT)
+/**
+ * Debug helper: print the identity of a class loader and the first class it defines.
+ *
+ * Prints the loader's type (class name), the parent loader's type and name,
+ * and the name of the class being defined. The "name" of a loader is the value of
+ * ClassLoader.classLoaderName (Java 9+), which is null for unnamed loaders.
+ *
+ * Precondition: VM access held. No Java heap objects are allocated here, so
+ * loaderObject stays valid for the duration of the call.
+ */
+static void
+printFirstClassDefinedByLoader(J9VMThread *currentThread, j9object_t loaderObject, const U_8 *className, UDATA classNameLength)
+{
+	PORT_ACCESS_FROM_VMC(currentThread);
+	j9object_t parentObject = J9VMJAVALANGCLASSLOADER_PARENT(currentThread, loaderObject);
+	J9UTF8 *loaderType = J9ROMCLASS_CLASSNAME(J9OBJECT_CLAZZ(currentThread, loaderObject)->romClass);
+	const U_8 *parentTypeData = (const U_8 *)"(null)";
+	U_32 parentTypeLength = 6;
+	char *loaderName = NULL;
+	char *parentName = NULL;
+
+	if ((J9UTF8_LENGTH(loaderType) >= (sizeof("jdk/internal") - 1))
+		&& (0 == memcmp(J9UTF8_DATA(loaderType), "jdk/internal", sizeof("jdk/internal") - 1))
+	) {
+		return;
+	}
+
+	if (NULL != parentObject) {
+		J9UTF8 *parentType = J9ROMCLASS_CLASSNAME(J9OBJECT_CLAZZ(currentThread, parentObject)->romClass);
+		parentTypeData = J9UTF8_DATA(parentType);
+		parentTypeLength = (U_32)J9UTF8_LENGTH(parentType);
+	}
+
+#if JAVA_SPEC_VERSION > 8
+	{
+		J9InternalVMFunctions *vmFuncs = currentThread->javaVM->internalVMFunctions;
+		UDATA nameLength = 0;
+		j9object_t nameObject = J9VMJAVALANGCLASSLOADER_CLASSLOADERNAME(currentThread, loaderObject);
+
+		if (NULL != nameObject) {
+			loaderName = (char *)vmFuncs->copyStringToUTF8WithMemAlloc(currentThread, nameObject, J9_STR_NULL_TERMINATE_RESULT, "", 0, NULL, 0, &nameLength);
+		}
+		if (NULL != parentObject) {
+			nameObject = J9VMJAVALANGCLASSLOADER_CLASSLOADERNAME(currentThread, parentObject);
+			if (NULL != nameObject) {
+				parentName = (char *)vmFuncs->copyStringToUTF8WithMemAlloc(currentThread, nameObject, J9_STR_NULL_TERMINATE_RESULT, "", 0, NULL, 0, &nameLength);
+			}
+		}
+	}
+#endif /* JAVA_SPEC_VERSION > 8 */
+	j9tty_printf(PORTLIB, "-------------------------------------------------------------------------------------------\n");
+	j9tty_printf(PORTLIB,
+			"First class defined: %.*s\n"
+			"  loader: type=%.*s name=%s\n"
+			"  parent: type=%.*s name=%s\n",
+			(NULL != className) ? (U_32)classNameLength : (U_32)11,
+			(NULL != className) ? className : (const U_8 *)"(anonymous)",
+			(U_32)J9UTF8_LENGTH(loaderType), J9UTF8_DATA(loaderType),
+			(NULL != loaderName) ? loaderName : "(null)",
+			parentTypeLength, parentTypeData,
+			(NULL != parentName) ? parentName : "(null)");
+	j9tty_printf(PORTLIB, "-------------------------------------------------------------------------------------------\n");
+
+	j9mem_free_memory(loaderName);
+	j9mem_free_memory(parentName);
+}
+#endif /* defined(J9VM_OPT_DYNAMIC_LOAD_SUPPORT) */
+
 jclass
 defineClassCommon(JNIEnv *env, jobject classLoaderObject,
 	jstring className, jbyteArray classRep, jint offset, jint length, jobject protectionDomain, UDATA *options, J9Class *hostClass, J9ClassPatchMap *patchMap, BOOLEAN validateName)
@@ -151,6 +220,8 @@ defineClassCommon(JNIEnv *env, jobject classLoaderObject,
 		if (NULL == classLoader) {
 			goto done;
 		}
+		/* The J9ClassLoader was just created, so this is the first define through this path for this loader. */
+		printFirstClassDefinedByLoader(currentThread, J9_JNI_UNWRAP_REFERENCE(classLoaderObject), utf8Name, utf8Length);
 	}
 
 retry:

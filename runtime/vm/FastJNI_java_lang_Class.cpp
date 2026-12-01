@@ -28,6 +28,8 @@
 #include "util_api.h"
 #include "VMHelpers.hpp"
 
+extern J9_CFUNC void debugPrintFirstLookupOnNewLoader(J9VMThread *vmThread, j9object_t classLoaderObject, j9object_t classNameObject);
+
 extern "C" {
 
 /* java.lang.Class: public native boolean isAssignableFrom(Class<?> cls); */
@@ -85,6 +87,7 @@ Fast_java_lang_Class_forNameImpl(J9VMThread *currentThread, j9object_t className
 			if (NULL == classLoader) {
 				goto done;
 			}
+			debugPrintFirstLookupOnNewLoader(currentThread, classLoader->classLoaderObject, classNameObject);
 		}
 	}
 

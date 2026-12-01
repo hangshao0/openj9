@@ -45,6 +45,8 @@
 #include "vm_internal.h"
 #include "vmaccess.h"
 
+extern J9_CFUNC void debugPrintFirstLookupOnNewLoader(J9VMThread *vmThread, j9object_t classLoaderObject, j9object_t classNameObject);
+
 #include "ArrayCopyHelpers.hpp"
 #include "AtomicSupport.hpp"
 #include "BytecodeAction.hpp"
@@ -5112,6 +5114,7 @@ done:
 					rc = GOTO_THROW_CURRENT_EXCEPTION;
 					goto done;
 				}
+				debugPrintFirstLookupOnNewLoader(_currentThread, classLoader->classLoaderObject, classNameObject);
 			}
 		}
 

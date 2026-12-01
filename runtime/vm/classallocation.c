@@ -163,6 +163,21 @@ retry:
 	J9VMJAVALANGCLASSLOADER_SET_VMREF(vmThread, classLoaderObject, classLoader);
 
 	RELEASE_CLASS_LOADER_BLOCKS_MUTEX(javaVM);
+	{
+
+		/* Temporary debug: show who creates the J9ClassLoader for LaunchedClassLoader. */
+		static const char target[] = "org/springframework/boot/loader/launch/LaunchedClassLoader";
+		J9UTF8 *typeName = J9ROMCLASS_CLASSNAME(J9OBJECT_CLAZZ(vmThread, classLoaderObject)->romClass);
+
+		if ((J9UTF8_LENGTH(typeName) == (sizeof(target) - 1))
+			&& (0 == memcmp(J9UTF8_DATA(typeName), target, sizeof(target) - 1))
+		) {
+			PORT_ACCESS_FROM_JAVAVM(javaVM);
+			j9tty_printf(PORTLIB, "\n=== J9ClassLoader allocated for %s ===\n", target);
+			dumpStackTrace(vmThread);
+		}
+	}
+
 	TRIGGER_J9HOOK_VM_CLASS_LOADER_INITIALIZED(javaVM->hookInterface, vmThread, classLoader);
 
 	return classLoader;
@@ -598,4 +613,70 @@ freeClassLoader(J9ClassLoader *classLoader, J9JavaVM *javaVM, J9VMThread *vmThre
 	RELEASE_CLASS_LOADER_BLOCKS_MUTEX(javaVM);
 
 	Trc_VM_freeClassLoader_Exit();
+}
+
+void
+debugPrintFirstLookupOnNewLoader(J9VMThread *vmThread, j9object_t loaderObject, j9object_t classNameObject)
+{
+	J9JavaVM *vm = vmThread->javaVM;
+	J9InternalVMFunctions *vmFuncs = vm->internalVMFunctions;
+	PORT_ACCESS_FROM_JAVAVM(vm);
+	j9object_t parentObject = J9VMJAVALANGCLASSLOADER_PARENT(vmThread, loaderObject);
+	J9UTF8 *loaderType = J9ROMCLASS_CLASSNAME(J9OBJECT_CLAZZ(vmThread, loaderObject)->romClass);
+	const U_8 *parentTypeData = (const U_8 *)"(null)";
+	U_32 parentTypeLength = 6;
+	char *loaderName = NULL;
+	char *parentName = NULL;
+	char *className = NULL;
+	UDATA nameLength = 0;
+	UDATA classNameLength = 0;
+
+	/* Skip JDK-internal loaders such as jdk/internal/reflect/DelegatingClassLoader. */
+	if ((J9UTF8_LENGTH(loaderType) >= (sizeof("jdk/internal") - 1))
+		&& (0 == memcmp(J9UTF8_DATA(loaderType), "jdk/internal", sizeof("jdk/internal") - 1))
+	) {
+		return;
+	}
+
+	if (NULL != parentObject) {
+		J9UTF8 *parentType = J9ROMCLASS_CLASSNAME(J9OBJECT_CLAZZ(vmThread, parentObject)->romClass);
+		parentTypeData = J9UTF8_DATA(parentType);
+		parentTypeLength = (U_32)J9UTF8_LENGTH(parentType);
+	}
+
+#if JAVA_SPEC_VERSION > 8
+	{
+		j9object_t nameObject = J9VMJAVALANGCLASSLOADER_CLASSLOADERNAME(vmThread, loaderObject);
+
+		if (NULL != nameObject) {
+			loaderName = (char *)vmFuncs->copyStringToUTF8WithMemAlloc(vmThread, nameObject, J9_STR_NULL_TERMINATE_RESULT, "", 0, NULL, 0, &nameLength);
+		}
+		if (NULL != parentObject) {
+			nameObject = J9VMJAVALANGCLASSLOADER_CLASSLOADERNAME(vmThread, parentObject);
+			if (NULL != nameObject) {
+				parentName = (char *)vmFuncs->copyStringToUTF8WithMemAlloc(vmThread, nameObject, J9_STR_NULL_TERMINATE_RESULT, "", 0, NULL, 0, &nameLength);
+			}
+		}
+	}
+#endif /* JAVA_SPEC_VERSION > 8 */
+
+	if (NULL != classNameObject) {
+		className = (char *)vmFuncs->copyStringToUTF8WithMemAlloc(vmThread, classNameObject, J9_STR_NULL_TERMINATE_RESULT | J9_STR_XLAT, "", 0, NULL, 0, &classNameLength);
+	}
+
+	j9tty_printf(PORTLIB, "-------------------------------------------------------------------------------------------\n");
+	j9tty_printf(PORTLIB,
+				"First class defined: %.*s\n"
+				"  loader: type=%.*s name=%s\n"
+				"  parent: type=%.*s name=%s\n",
+				(NULL != className) ? (U_32)classNameLength : (U_32)11,
+				(NULL != className) ? className : "(anonymous)",
+				(U_32)J9UTF8_LENGTH(loaderType), J9UTF8_DATA(loaderType),
+				(NULL != loaderName) ? loaderName : "(null)",
+				parentTypeLength, parentTypeData,
+				(NULL != parentName) ? parentName : "(null)");
+	j9tty_printf(PORTLIB, "-------------------------------------------------------------------------------------------\n");
+	j9mem_free_memory(loaderName);
+	j9mem_free_memory(parentName);
+	j9mem_free_memory(className);
 }
